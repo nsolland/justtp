@@ -1,0 +1,100 @@
+JustTP Protocol Specification 0.1.0 — draft, 2026-12-06
+Status: native stock carrier deployed in a bounded production route.
+This is an implementation specification, not an IETF standard or a claim of
+interoperability with arbitrary implementations.
+
+1. Scope
+JustTP is the application-layer envelope and receipt protocol. The
+underlying carrier is replaceable. This document specifies the currently
+implemented native QUIC profile and local disposable snapshot behavior.
+It does not define identity issuance, routing, competence activation,
+payment, or authority to cause consequences.
+
+2. Envelope
+A native request is exactly one UTF-8 JSON object containing exactly these
+eight fields:
+  envelope_id: nonempty string
+  principal_id: nonempty string
+  kind: "state" or "artifact"
+  source: nonempty string
+  target: nonempty string
+  payload: JSON object
+  consequence: false
+  cnp_binding: null
+String identifiers must not be whitespace-only. Identifiers are opaque.
+Duplicate object members, non-finite numbers and invalid UTF-8 are
+rejected by the reference host decoder. Credential fields named api_key,
+apikey, access_token, refresh_token, password, secret, client_secret,
+private_key (case insensitive, surrounding whitespace stripped, hyphens
+normalized to underscores) are rejected recursively. This is not a
+general-purpose secret detector. Payload schemas are application-specific.
+No canonical JSON byte representation is mandated by the native profile.
+
+The broader local envelope API also describes context, job, capability,
+checkpoint, result, receipt and effect. These kinds are NOT supported
+by the native artifact/state profile. A consequence reference alone does
+not authorize any effect. Such operations require separate application
+authority (e.g. CNP); native profile rejects all consequences.
+
+3. Native carrier (ALPN justtp/1)
+QUIC v1 over UDP, TLS 1.3 with mutual certificate authentication.
+Both parties MUST validate the certificate chain using explicit trusted
+roots. The client MUST verify the configured server name/IP. The host
+MUST bind authenticated client certificate to the expected principal and
+source and check the intended recipient. No 0-RTT application requests.
+One client-initiated bidirectional stream per request; client writes the
+UTF-8 envelope and FIN, then server writes a UTF-8 JSON receipt and FIN.
+No HTTP semantics, prefix, or length field on the QUIC stream. One
+application request outstanding per reference session. Maximum request
+size 12 MiB (12,582,912 bytes); maximum receipt 65,536 bytes; empty
+requests and receipts invalid. No server-initiated application streams.
+The reference client bounds a session to 128 requests, and closes on
+uncertain delivery. Profile-specific timeouts and connection admission
+limits are local implementation settings, not cross-peer negotiation.
+The stock listener accepts only explicitly configured private bind
+addresses and pinned client fingerprints; it is sequential, finite and
+requires host supervision. No automatic retry, reconnect, downgrade or
+activation. Experimental recovery profiles are outside this specification.
+
+4. Receipt and failure semantics
+Successful native receipt is a JSON object with status "accepted" or
+"delivered" and envelope_id exactly matching the request. Application
+profiles SHOULD require further binding fields, such as artifact digest
+and durable storage identifier. The SDK supports a host receipt verifier.
+The receiver MUST issue success only after its specified acceptance
+condition is met; durable artifact acceptance requires durable storage
+and application-level idempotency. A receipt establishes that acceptance
+condition, not execution, correctness, learning or qualification.
+The reference host sends {"status":"rejected"} on validation or policy
+failure. Missing/malformed/mismatched acknowledgement is uncertain
+delivery, not proof of non-delivery. Host reconciliation is required;
+the native SDK does not automatically repeat the request. The generic
+local/HTTPS reference transport has weaker receipt semantics and must not
+be represented as native-profile conformance.
+
+5. Replaceable snapshots (local optional API)
+The caller may coalesce only complete, explicitly disposable,
+non-consequence state snapshots, never deltas, artifacts, jobs or
+receipts. A pending snapshot is indexed by principal/source/target/channel;
+newer submissions replace older pending submissions with explicit
+superseded ID. Local monotonic TTL (0 < TTL <= 60 s); authenticated,
+advisory receiver delay 0–2 s, ignored if it would meet or exceed TTL.
+Expired entries are removed before dispatch. Ready entries ordered by
+earliest deadline. This is pre-dispatch expiry, NOT a hard end-to-end
+deadline. Queue is local, bounded, single-owner and opt-in. Unknown
+delivery is not replayed. No global clock or on-wire TTL is implied.
+
+6. Application profiles
+A competence package can be carried as an artifact and stored in
+recipient quarantine; recipient qualification and activation are separate.
+Other possible applications include distributed inference, model-state
+exchange, sensor observations, and portable personal context. These
+are use cases, not new wire kinds or claims of proven performance.
+
+7. Compatibility
+This draft is pinned to its published SDK source snapshot. Do not treat
+the broader envelope API as a complete wire profile. Version-breaking
+wire changes require a distinct negotiated profile. Deployment and
+trust configuration are operator-owned. Security review, independent
+implementation interoperability, congestion/fairness testing and
+performance qualification are ongoing.

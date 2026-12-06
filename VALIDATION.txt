@@ -1,0 +1,22 @@
+Validation scope — draft 0.1.0
+
+The test suite covers envelope validation, local endpoint binding,
+credential-field rejection, disposable snapshot coalescing/expiry,
+authenticated native sessions, exact receipt binding, hostname and CA
+validation, pinned-peer admission and multiple connections on a private
+listener. Native TLS requires a client certificate. All network examples
+use ephemeral test certificates and loopback only.
+
+A successful native receipt is not a competence qualification or an
+execution guarantee. The reference listener is finite and sequential;
+host supervision and application-level persistence are required.
+
+The synthetic snapshot_value example measures omitted serialized
+envelopes, not on-wire bytes, energy savings or network latency. Only
+complete state that is explicitly replaceable is coalesced. It demonstrates
+a workload-semantic opportunity rather than a general throughput claim.
+
+Adaptive recovery, pacing and learned profile selection are intentionally
+excluded from this release. Independent interoperability, production load
+tests, security review and application-specific cost/quality benchmarks
+remain necessary. No claim of universal improvement over ordinary QUIC.

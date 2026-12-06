@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "justtp-sdk"
+version = "0.1.0"
+description = "JustTP application-layer transport SDK, draft stock profile"
+readme = {file = "README.txt", content-type = "text/plain"}
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[tool.setuptools]
+py-modules = ["justtp", "adaptive_transport", "native_quic_carrier"]

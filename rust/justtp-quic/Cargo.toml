@@ -1,0 +1,13 @@
+[package]
+name = "justtp-quic"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "justtp-quic"
+
+[dependencies]
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+rustls-pemfile = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "io-std", "sync"] }
+sha2 = "0.10"
