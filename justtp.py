@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 from urllib.parse import urlparse
@@ -69,6 +70,31 @@ class TransportEnvelope:
             "consequence": self.consequence,
             "cnp_binding": self.cnp_binding,
         }
+
+
+def openface_archive_reference(*, envelope_id: str, principal_id: str, source: str,
+                               target: str, repo_id: str, revision: str,
+                               infohash_v2: str, manifest_sha256: str) -> TransportEnvelope:
+    """Carry an immutable archive reference, not weights or execution authority.
+
+    The caller must pin the manifest digest independently. Recipients must verify
+    the archive before use; this function neither downloads nor seeds anything.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_id):
+        raise ValueError("invalid archive repo_id")
+    if not re.fullmatch(r"[a-f0-9]{40,64}", revision):
+        raise ValueError("archive revision must be a pinned commit")
+    if not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in (infohash_v2, manifest_sha256)):
+        raise ValueError("archive hashes must be SHA-256 hex")
+    result = TransportEnvelope(envelope_id=envelope_id, principal_id=principal_id,
+        kind="artifact", source=source, target=target, payload={
+            "schema": "justtp.openface.archive-reference.v1", "repo_id": repo_id,
+            "revision": revision, "infohash_v2": infohash_v2,
+            "manifest_sha256": manifest_sha256, "authority": "none",
+            "verification_required": True,
+        })
+    result.validate()
+    return result
 
 
 class Transport(Protocol):
