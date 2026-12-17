@@ -1,0 +1,39 @@
+# Optional external OAuth exchange. JustTP works without Agentgateway.
+# The gateway private key is a mounted file secret; no client secret and no
+# permanent API key is exposed to a model or workload.
+config: {}
+binds:
+- port: 3000
+  listeners:
+  - name: default
+    protocol: HTTP
+    routes:
+    - name: justtp-external-oauth
+      matches:
+      - path:
+          pathPrefix: /justtp
+      backends:
+      - host: justtp.internal:8443
+        policies:
+          backendAuth:
+            oauthTokenExchange:
+              host: as.example.com:443
+              path: /token
+              grantType: tokenExchange
+              audiences: [https://justtp.reht.dev/resource/main]
+              resources: [https://justtp.reht.dev/resource/main]
+              subjectToken:
+                tokenType: urn:ietf:params:oauth:token-type:wag
+                source:
+                  header:
+                    name: x-wag
+                    prefix: "Bearer "
+              clientAuth:
+                method: privateKeyJwt
+                clientId: agentgateway-reht
+                signingKey: {file: /run/secrets/agentgateway-es256.pem}
+                assertionAudience: https://as.example.com/token
+                alg: ES256
+                kid: gateway-1
+              policies:
+                backendTLS: {}
