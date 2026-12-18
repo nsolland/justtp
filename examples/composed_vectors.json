@@ -38,7 +38,7 @@
     "id": "f_valid_chain",
     "expected": "PASS",
     "got": "PASS",
-    "reason": "receipt valid, independent observation matches authorized effect",
+    "reason": "receipt valid, trusted independent observation matches authorized effect",
     "ok": true
   }
 ]
