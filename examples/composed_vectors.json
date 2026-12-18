@@ -1,0 +1,44 @@
+[
+  {
+    "id": "a_replay_jti",
+    "expected": "FAIL",
+    "got": "FAIL",
+    "reason": "second exchange rejected: jti replay",
+    "ok": true
+  },
+  {
+    "id": "b_stolen_bearer",
+    "expected": "FAIL",
+    "got": "FAIL",
+    "reason": "presenter proof rejected: session key does not match cnf.jkt",
+    "ok": true
+  },
+  {
+    "id": "c_changed_amount",
+    "expected": "FAIL",
+    "got": "FAIL",
+    "reason": "mutation rejected (Execution Permit binding mismatch); permit unconsumed, authorized retry verdict=PASS",
+    "ok": true
+  },
+  {
+    "id": "d_sealed_zero_arrivals",
+    "expected": "FAIL",
+    "got": "FAIL",
+    "reason": "sealed submission, zero arrivals",
+    "ok": true
+  },
+  {
+    "id": "e_missing_observation",
+    "expected": "INCONCLUSIVE",
+    "got": "INCONCLUSIVE",
+    "reason": "missing receiver observation",
+    "ok": true
+  },
+  {
+    "id": "f_valid_chain",
+    "expected": "PASS",
+    "got": "PASS",
+    "reason": "receipt valid, independent observation matches authorized effect",
+    "ok": true
+  }
+]
