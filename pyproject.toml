@@ -12,4 +12,4 @@ license = {file = "LICENSE"}
 dependencies = []
 
 [tool.setuptools]
-py-modules = ["justtp", "adaptive_transport", "native_quic_carrier"]
+py-modules = ["justtp", "adaptive_transport", "native_quic_carrier", "wag_justtp", "composed_chain", "justtp_http"]

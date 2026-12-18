@@ -383,6 +383,112 @@ class SqliteReplayCache:
             return True
 
 
+class ReceiverStateStore(Protocol):
+    """Session binding + monotonic sequence state for a JustTP receiver."""
+
+    def session_jkt(self, session_id: str) -> str | None: ...
+
+    def last_sequence(self, session_id: str) -> int: ...
+
+    def bind_session(self, session_id: str, session_jkt: str) -> bool: ...
+
+    def record_acceptance(self, session_id: str, session_jkt: str, sequence: int) -> bool: ...
+
+
+class InMemoryReceiverState:
+    """Single-process receiver state; not restart-surviving."""
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, tuple[str, int]] = {}
+
+    def session_jkt(self, session_id: str) -> str | None:
+        row = self._sessions.get(session_id)
+        return row[0] if row else None
+
+    def last_sequence(self, session_id: str) -> int:
+        row = self._sessions.get(session_id)
+        return row[1] if row else -1
+
+    def bind_session(self, session_id: str, session_jkt: str) -> bool:
+        known = self.session_jkt(session_id)
+        if known is not None:
+            return known == session_jkt
+        self._sessions[session_id] = (session_jkt, -1)
+        return True
+
+    def record_acceptance(self, session_id: str, session_jkt: str, sequence: int) -> bool:
+        if not self.bind_session(session_id, session_jkt):
+            return False
+        if sequence <= self.last_sequence(session_id):
+            return False
+        self._sessions[session_id] = (session_jkt, sequence)
+        return True
+
+
+class SqliteReceiverState:
+    """Restart-surviving session/sequence state.
+
+    ``record_acceptance`` is a conditional update: a sequence that does not
+    advance the stored sequence, or a session-key switch, records nothing
+    and returns False, including across processes sharing the database.
+    """
+
+    def __init__(self, path: str | Path):
+        self._path = str(path)
+        with sqlite3.connect(self._path) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS justtp_receiver_sessions "
+                "(session_id TEXT PRIMARY KEY, session_jkt TEXT NOT NULL, "
+                "last_sequence INTEGER NOT NULL)"
+            )
+
+    def session_jkt(self, session_id: str) -> str | None:
+        with sqlite3.connect(self._path, timeout=10) as db:
+            row = db.execute(
+                "SELECT session_jkt FROM justtp_receiver_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def last_sequence(self, session_id: str) -> int:
+        with sqlite3.connect(self._path, timeout=10) as db:
+            row = db.execute(
+                "SELECT last_sequence FROM justtp_receiver_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row[0]) if row else -1
+
+    def bind_session(self, session_id: str, session_jkt: str) -> bool:
+        with sqlite3.connect(self._path, timeout=10) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO justtp_receiver_sessions"
+                "(session_id, session_jkt, last_sequence) VALUES (?, ?, -1)",
+                (session_id, session_jkt),
+            )
+            row = db.execute(
+                "SELECT session_jkt FROM justtp_receiver_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            db.commit()
+        return row is not None and str(row[0]) == session_jkt
+
+    def record_acceptance(self, session_id: str, session_jkt: str, sequence: int) -> bool:
+        with sqlite3.connect(self._path, timeout=10) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "INSERT INTO justtp_receiver_sessions"
+                "(session_id, session_jkt, last_sequence) VALUES (?, ?, ?) "
+                "ON CONFLICT(session_id) DO UPDATE SET last_sequence = excluded.last_sequence "
+                "WHERE justtp_receiver_sessions.session_jkt = excluded.session_jkt "
+                "AND excluded.last_sequence > justtp_receiver_sessions.last_sequence",
+                (session_id, session_jkt, sequence),
+            )
+            changed = cursor.rowcount
+            db.commit()
+        return changed == 1
+
+
 @dataclass
 class RevocationRegistry:
     workloads: set[tuple[str, str]] = field(default_factory=set)  # (issuer, sub)
@@ -1005,6 +1111,8 @@ class JustTPReceiver:
         permit_lookup: Callable[[str], ExecutionPermit | None] | None = None,
         replay_cache: ReplayCache | None = None,
         allow_legacy: bool = True,
+        receiver_id: str | None = None,
+        state_store: ReceiverStateStore | None = None,
     ):
         self.resource = resource
         self.as_server = authorization_server
@@ -1013,8 +1121,10 @@ class JustTPReceiver:
         self.permit_lookup = permit_lookup
         self.replay = replay_cache or InMemoryReplayCache()
         self.allow_legacy = allow_legacy
-        self._last_sequence: dict[str, int] = {}
-        self._session_jkt: dict[str, str] = {}
+        if receiver_id is not None and not receiver_id.strip():
+            raise ValueError("receiver_id must not be empty")
+        self.receiver_id = receiver_id
+        self.state_store: ReceiverStateStore = state_store or InMemoryReceiverState()
 
     @property
     def receipt_public_key(self) -> bytes:
@@ -1032,6 +1142,8 @@ class JustTPReceiver:
             "issued_at": now,
             **dict(extra),
         }
+        if self.receiver_id is not None:
+            receipt["receiver_id"] = self.receiver_id
         receipt["receipt_signature"] = _b64e(
             self._receipt_key.sign(_canonical_json(receipt))
         )
@@ -1076,10 +1188,9 @@ class JustTPReceiver:
             raise WagError("invalid_grant", "session binding mismatch")
         if session_public_key is None or jkt_for_public_key(session_public_key) != _claim(claims, "session_jkt"):
             raise WagError("invalid_grant", "session key does not match cnf.jkt")
-        known_jkt = self._session_jkt.setdefault(session_id, str(_claim(claims, "session_jkt")))
-        if known_jkt != _claim(claims, "session_jkt"):
+        if not self.state_store.bind_session(session_id, str(_claim(claims, "session_jkt"))):
             raise WagError("invalid_grant", "session key changed on reconnect")
-        if auth.proof.sequence <= self._last_sequence.get(session_id, -1):
+        if auth.proof.sequence <= self.state_store.last_sequence(session_id):
             raise WagError("invalid_grant", "session sequence replay/regression")
         message = SessionProof.message(
             session_id=session_id,
@@ -1110,7 +1221,10 @@ class JustTPReceiver:
                 raise WagError("invalid_grant", "Execution Permit replay")
         if not self.replay.consume("justtp-envelope", envelope.envelope_id, now + 3600, now):
             raise WagError("invalid_grant", "envelope replay")
-        self._last_sequence[session_id] = auth.proof.sequence
+        if not self.state_store.record_acceptance(
+            session_id, str(_claim(claims, "session_jkt")), auth.proof.sequence
+        ):
+            raise WagError("invalid_grant", "session sequence replay/regression")
         return self._receipt(
             envelope,
             "accepted",
@@ -1138,14 +1252,12 @@ class JustTPReceiver:
         session_id = str(_claim(claims, "session_id"))
         if jkt_for_public_key(session_public_key) != _claim(claims, "session_jkt"):
             raise WagError("invalid_grant", "reconnect session key mismatch")
-        known = self._session_jkt.get(session_id)
-        if known is not None and known != _claim(claims, "session_jkt"):
+        if not self.state_store.bind_session(session_id, str(_claim(claims, "session_jkt"))):
             raise WagError("invalid_grant", "session identity switch on reconnect")
-        self._session_jkt[session_id] = str(_claim(claims, "session_jkt"))
         return {
             "status": "reconnected",
             "session_id": session_id,
-            "next_sequence": self._last_sequence.get(session_id, -1) + 1,
+            "next_sequence": self.state_store.last_sequence(session_id) + 1,
             "workload_id": claims["sub"],
             "mandate_id": _claim(claims, "mandate_id"),
         }

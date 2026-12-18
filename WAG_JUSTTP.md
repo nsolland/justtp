@@ -125,7 +125,7 @@ require the WAG profile plus an Execution Permit.
 
 ## Verification
 
-`python3 -m unittest discover -s tests -v` — 64 tests (21 native tests skip
+`python3 -m unittest discover -s tests -v` — 69 tests (21 native tests skip
 until their Rust binaries are built) covering RFC 8032
 vectors, RFC 7523 exchange, mandatory replay, restart-surviving replay state,
 scope/resource escalation, audience/tenant/tamper rejection, nickname,
@@ -134,4 +134,8 @@ token without session key, envelope/sequence replay, exact-effect permit and
 single-use, revocation at exchange/accept/reconnect, reconnect, legacy
 compatibility, credential-free payloads, optional Agentgateway exchange/config,
 the direct path without Agentgateway, signed receiver observations, explicit
-receiver trust, observation tamper rejection, and unknown-receiver rejection.
+receiver trust, observation tamper rejection, unknown-receiver rejection, and
+the runnable HTTP surface in `HTTP_SURFACE.md` (RFC 7523 exchange and JustTP
+acceptance over a real socket, persistent SQLite replay and receiver
+sequence state across restart, receipts bound to a preregistered receiver
+identity).
