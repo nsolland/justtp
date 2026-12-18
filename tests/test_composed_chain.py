@@ -1,9 +1,11 @@
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from composed_chain import ComposedChain, run_vectors
+from composed_chain import ComposedChain, ReceiverTrustStore, run_vectors
+from wag_justtp import _b64e
 
 
 class ComposedChainTests(unittest.TestCase):
@@ -33,6 +35,32 @@ class ComposedChainTests(unittest.TestCase):
         forged = dict(receipt, status="delivered")
         v, _ = c.judge(forged, c.observe(receipt))
         self.assertEqual(v, "FAIL")
+
+    def test_tampered_receiver_observation_fails(self):
+        c = ComposedChain(); receipt = c.submit()
+        observation = replace(c.observe(receipt), arrivals=2)
+        v, reason = c.judge(receipt, observation)
+        self.assertEqual(v, "FAIL")
+        self.assertIn("signature", reason)
+
+    def test_unregistered_receiver_identity_fails(self):
+        c = ComposedChain(); receipt = c.submit()
+        observation = c.observe(receipt)
+        c.observation_trust_store = ReceiverTrustStore({})
+        v, reason = c.judge(receipt, observation)
+        self.assertEqual(v, "FAIL")
+        self.assertIn("trusted", reason)
+
+    def test_receiver_trust_store_round_trip(self):
+        c = ComposedChain(); receipt = c.submit()
+        store = ReceiverTrustStore.from_dict({
+            "version": 1,
+            "receivers": [{
+                "receiver_id": c.observation_receiver_id,
+                "keys": {c.observation_key_id: _b64e(c.observation_key.public_key)},
+            }],
+        })
+        self.assertTrue(store.verify(c.observe(receipt)))
 
     def test_permit_single_use_in_chain(self):
         c = ComposedChain(); c.submit()
