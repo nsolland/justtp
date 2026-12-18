@@ -25,6 +25,12 @@ Internet-Draft, expires 6 May 2027), RFC 7523 (JWT bearer grant), RFC 8693
 A receipt proves JustTP acceptance under the stated profile. It does not prove
 execution, correctness, or goal attainment.
 
+A receiver observation is a separate evidence object. In the composed profile
+it is signed by a named receiver key and must verify against an explicitly
+configured receiver trust store. A self-supplied key, an unregistered receiver,
+or a modified observation cannot produce PASS. The signed independence flag is
+still a claim about collection topology, not proof of an independent operator.
+
 ## Flows
 
 Direct (no Agentgateway):
@@ -49,6 +55,10 @@ Direct (no Agentgateway):
 7. The receiver checks principal/workload/session binding, proof, sequence,
    envelope replay, revocation, and permit binding/single-use, then returns a
    signed receipt.
+8. A separately configured receiver identity signs the resulting observation.
+   Final PASS requires trusted observation signature, independent collection,
+   at least one arrival, and an observed payload hash exactly equal to the
+   Execution Permit effect digest.
 
 Delegation (RFC 8693): `subject_token` is the subject workload WAG
 (`urn:ietf:params:oauth:token-type:wag`); optional `actor_token` is a distinct
@@ -103,6 +113,10 @@ require the WAG profile plus an Execution Permit.
 - Keep Credentials, AS, receipt and session private keys in host/HSM custody.
   The bundled Ed25519 code is an RFC 8032 reference implementation with test
   vectors; production may inject host/HSM crypto behind the same interfaces.
+- Provision receiver-observation identities and public keys out of band through
+  `ReceiverTrustStore`; never trust a key supplied alongside the observation.
+  Separate application-path collection from the stronger claim of an
+  independently operated receiver.
 - If Agentgateway is used, register its ES256 public key at the external AS and
   mount the private key as a file secret. No client secret is needed.
 - The canonical private JustTP implementation was not identified from the
@@ -111,11 +125,13 @@ require the WAG profile plus an Execution Permit.
 
 ## Verification
 
-`python3 -m unittest discover -s tests -v` — 20 tests covering RFC 8032
+`python3 -m unittest discover -s tests -v` — 64 tests (21 native tests skip
+until their Rust binaries are built) covering RFC 8032
 vectors, RFC 7523 exchange, mandatory replay, restart-surviving replay state,
 scope/resource escalation, audience/tenant/tamper rejection, nickname,
 RFC 8693 delegation and WAG re-issue, signed receipts, identity switch, stolen
 token without session key, envelope/sequence replay, exact-effect permit and
 single-use, revocation at exchange/accept/reconnect, reconnect, legacy
 compatibility, credential-free payloads, optional Agentgateway exchange/config,
-and the direct path without Agentgateway.
+the direct path without Agentgateway, signed receiver observations, explicit
+receiver trust, observation tamper rejection, and unknown-receiver rejection.

@@ -2,7 +2,7 @@
 
 Joins the three links that were previously only tested separately:
   WAG exchange + presenter proof + exact-effect permit (wag_justtp, justtp repo)
-  receiver observation with independent collector (valo-kernel semantics)
+  signed receiver observation with explicit receiver trust (valo-kernel semantics)
   PASS / FAIL / INCONCLUSIVE verdict (Evidence Contract / NTI convergence)
 
 Verdict rules (fail-closed):
@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Mapping
 
 from wag_justtp import (
     JWT_BEARER_GRANT,
@@ -33,7 +34,10 @@ from wag_justtp import (
     SessionProof,
     WagError,
     WorkloadRegistration,
+    _b64d,
+    _b64e,
     decode_jwt_unverified,
+    ed25519_verify,
     _canonical_json,
     _digest,
 )
@@ -45,9 +49,48 @@ WIP_ISSUER = "https://credentials.reht.dev"
 
 
 @dataclass(frozen=True)
-class ReceiverObservation:
-    """NTI-shaped receiver evidence; collector must be independent of the app."""
+class ReceiverTrustStore:
+    """Explicit receiver identity/key registrations configured out of band."""
 
+    keys: Mapping[tuple[str, str], bytes]
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object]) -> "ReceiverTrustStore":
+        if value.get("version") != 1 or not isinstance(value.get("receivers"), list):
+            raise ValueError("receiver trust store must use version 1")
+        keys: dict[tuple[str, str], bytes] = {}
+        for receiver in value["receivers"]:
+            if not isinstance(receiver, dict):
+                raise ValueError("receiver trust store entry must be an object")
+            receiver_id, raw_keys = receiver.get("receiver_id"), receiver.get("keys")
+            if not isinstance(receiver_id, str) or not receiver_id or not isinstance(raw_keys, dict):
+                raise ValueError("receiver trust store entry is incomplete")
+            for key_id, public_key in raw_keys.items():
+                if not isinstance(key_id, str) or not isinstance(public_key, str):
+                    raise ValueError("receiver trust store key entry is invalid")
+                decoded = _b64d(public_key)
+                if len(decoded) != 32 or (receiver_id, key_id) in keys:
+                    raise ValueError("receiver trust store key is invalid or duplicated")
+                keys[(receiver_id, key_id)] = decoded
+        return cls(keys)
+
+    def verify(self, observation: "ReceiverObservation") -> bool:
+        public_key = self.keys.get((observation.receiver_id, observation.key_id))
+        if public_key is None:
+            return False
+        try:
+            signature = _b64d(observation.signature)
+        except WagError:
+            return False
+        return ed25519_verify(public_key, _canonical_json(observation.unsigned_dict()), signature)
+
+
+@dataclass(frozen=True)
+class ReceiverObservation:
+    """NTI-shaped receiver evidence signed by a registered receiver identity."""
+
+    receiver_id: str
+    key_id: str
     attempt_id: str
     receipt_id: str
     payload_hash: str
@@ -57,11 +100,14 @@ class ReceiverObservation:
     arrivals: int
     sealed: bool
     response_digest: str
+    signature: str
     state_before_ref: str = "state:before"
     state_after_ref: str = "state:after"
 
-    def to_dict(self) -> dict[str, object]:
+    def unsigned_dict(self) -> dict[str, object]:
         return {
+            "receiver_id": self.receiver_id,
+            "key_id": self.key_id,
             "attempt_id": self.attempt_id,
             "receipt_id": self.receipt_id,
             "payload_hash": self.payload_hash,
@@ -77,6 +123,14 @@ class ReceiverObservation:
             "response_digest": self.response_digest,
         }
 
+    def to_dict(self) -> dict[str, object]:
+        return {**self.unsigned_dict(), "signature": self.signature}
+
+    @classmethod
+    def create(cls, *, key: Ed25519KeyPair, **values: object) -> "ReceiverObservation":
+        unsigned = cls(signature="", **values)
+        return cls(signature=_b64e(key.sign(_canonical_json(unsigned.unsigned_dict()))), **values)
+
 
 def verdict(
     *,
@@ -84,6 +138,7 @@ def verdict(
     receipt_public_key: bytes,
     expected_payload_hash: str,
     observation: ReceiverObservation | None,
+    observation_trust_store: ReceiverTrustStore,
 ) -> tuple[str, str]:
     """Return (PASS|FAIL|INCONCLUSIVE, reason). Never PASS on missing evidence."""
     if receipt is None:
@@ -92,6 +147,8 @@ def verdict(
         return "FAIL", "receipt signature invalid"
     if observation is None:
         return "INCONCLUSIVE", "missing receiver observation"
+    if not observation_trust_store.verify(observation):
+        return "FAIL", "receiver observation identity/signature is not trusted"
     if not observation.collector_independent:
         return "INCONCLUSIVE", "app-only observation cannot self-certify"
     if observation.payload_hash != expected_payload_hash:
@@ -100,7 +157,7 @@ def verdict(
         if observation.sealed:
             return "FAIL", "sealed submission, zero arrivals"
         return "INCONCLUSIVE", "zero arrivals, submission not sealed"
-    return "PASS", "receipt valid, independent observation matches authorized effect"
+    return "PASS", "receipt valid, trusted independent observation matches authorized effect"
 
 
 class ComposedChain:
@@ -111,6 +168,12 @@ class ComposedChain:
         self.as_key = Ed25519KeyPair(bytes([2]) * 32)
         self.session_key = Ed25519KeyPair(bytes([3]) * 32)
         self.receipt_key = Ed25519KeyPair(bytes([4]) * 32)
+        self.observation_key = Ed25519KeyPair(bytes([5]) * 32)
+        self.observation_receiver_id = "receiver:justtp-test"
+        self.observation_key_id = "observation-1"
+        self.observation_trust_store = ReceiverTrustStore({
+            (self.observation_receiver_id, self.observation_key_id): self.observation_key.public_key,
+        })
         self.mandate = HeimelMandate(
             mandate_id="mandate-1",
             principal_id="principal-njaal",
@@ -188,7 +251,10 @@ class ComposedChain:
                 payload_hash: str | None = None) -> ReceiverObservation:
         receipt_id = "receipt-" + hashlib.sha256(
             _canonical_json(receipt)).hexdigest()[:16]
-        return ReceiverObservation(
+        return ReceiverObservation.create(
+            key=self.observation_key,
+            receiver_id=self.observation_receiver_id,
+            key_id=self.observation_key_id,
             attempt_id="attempt-1", receipt_id=receipt_id,
             payload_hash=payload_hash or self.effect_digest,
             capability_id="capability:pay", signer_id="receiver-observer-1",
@@ -201,6 +267,7 @@ class ComposedChain:
         return verdict(
             receipt=receipt, receipt_public_key=self.receipt_key.public_key,
             expected_payload_hash=self.effect_digest, observation=observation,
+            observation_trust_store=self.observation_trust_store,
         )
 
 
