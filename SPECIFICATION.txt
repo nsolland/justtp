@@ -91,6 +91,13 @@ Other possible applications include distributed inference, model-state
 exchange, sensor observations, and portable personal context. These
 are use cases, not new wire kinds or claims of proven performance.
 
+WAG, PAP and AP2 are additive application profiles documented in
+WAG_JUSTTP.md, PAP_JUSTTP.md and AP2_JUSTTP.md. They do not modify this wire
+profile. In particular, AP2 mandates remain separate authorization evidence
+and never enter the native envelope payload. Payment effects require both a
+verified AP2 mandate and a live exact-effect Execution Permit at the
+receiver-side consequence boundary.
+
 7. Compatibility
 This draft is pinned to its published SDK source snapshot. Do not treat
 the broader envelope API as a complete wire profile. Version-breaking

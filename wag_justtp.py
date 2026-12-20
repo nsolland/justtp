@@ -341,17 +341,29 @@ class ExecutionPermit:
 class ReplayCache(Protocol):
     def consume(self, namespace: str, identifier: str, expires_at: int, now: int) -> bool: ...
 
+    def consume_many(
+        self, entries: list[tuple[str, str, int]], now: int
+    ) -> bool: ...
+
 
 class InMemoryReplayCache:
     def __init__(self) -> None:
         self._seen: dict[tuple[str, str], int] = {}
 
     def consume(self, namespace: str, identifier: str, expires_at: int, now: int) -> bool:
-        self._seen = {k: v for k, v in self._seen.items() if v + CLOCK_SKEW_SECONDS >= now}
-        key = (namespace, identifier)
-        if key in self._seen:
+        return self.consume_many([(namespace, identifier, expires_at)], now)
+
+    def consume_many(
+        self, entries: list[tuple[str, str, int]], now: int
+    ) -> bool:
+        if not entries:
             return False
-        self._seen[key] = expires_at
+        self._seen = {k: v for k, v in self._seen.items() if v + CLOCK_SKEW_SECONDS >= now}
+        keys = [(namespace, identifier) for namespace, identifier, _ in entries]
+        if len(keys) != len(set(keys)) or any(key in self._seen for key in keys):
+            return False
+        for namespace, identifier, expires_at in entries:
+            self._seen[(namespace, identifier)] = expires_at
         return True
 
 
@@ -368,13 +380,23 @@ class SqliteReplayCache:
             )
 
     def consume(self, namespace: str, identifier: str, expires_at: int, now: int) -> bool:
+        return self.consume_many([(namespace, identifier, expires_at)], now)
+
+    def consume_many(
+        self, entries: list[tuple[str, str, int]], now: int
+    ) -> bool:
+        if not entries:
+            return False
+        keys = [(namespace, identifier) for namespace, identifier, _ in entries]
+        if len(keys) != len(set(keys)):
+            return False
         with sqlite3.connect(self._path, timeout=10) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM wag_replay WHERE expires_at + ? < ?", (CLOCK_SKEW_SECONDS, now))
             try:
-                db.execute(
+                db.executemany(
                     "INSERT INTO wag_replay(namespace, identifier, expires_at) VALUES (?, ?, ?)",
-                    (namespace, identifier, expires_at),
+                    entries,
                 )
             except sqlite3.IntegrityError:
                 db.rollback()

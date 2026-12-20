@@ -1,5 +1,13 @@
 Validation scope — draft 0.1.0
 
+The optional AP2 profile has a separate adversarial suite in
+tests/test_ap2_justtp.py. It validates pinned verifier attestations, exact
+payment-effect binding, durable atomic consume-once across permit, closed
+mandate and transaction, A2A data-key extraction, and separate decision,
+enforcement and observed-effect facts. The suite models normalized output
+from a2a-ap2 0.6.0; it does not reimplement or independently qualify its
+P-256 SD-JWT verifier and does not contact a live payment rail.
+
 The test suite covers envelope validation, local endpoint binding,
 credential-field rejection, disposable snapshot coalescing/expiry,
 authenticated native sessions, exact receipt binding, hostname and CA
