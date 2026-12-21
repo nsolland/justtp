@@ -1183,6 +1183,22 @@ class JustTPReceiver:
         except WagError:
             return False
 
+    @staticmethod
+    def _presents_consequence(envelope: JustTPEnvelope, auth: AuthFrame | None) -> bool:
+        """Whether the request itself carries a consequence.
+
+        Engagement is derived from the presented material, never
+        decided by the sender declared flag: an effect kind, operative
+        effect terms in the payload, a CNP binding, or permit material
+        in the auth frame each engage the permit gate.  The declared
+        flag can engage the gate; its absence can never disengage it.
+        """
+        if envelope.consequence or envelope.cnp_binding is not None:
+            return True
+        if envelope.kind == "effect" or "effect" in envelope.payload:
+            return True
+        return bool(auth is not None and (auth.permit_id or auth.effect_digest))
+
     def accept(
         self,
         envelope: JustTPEnvelope,
@@ -1195,7 +1211,11 @@ class JustTPReceiver:
         envelope.validate()
         if auth is None:
             # Backward compatibility: exact legacy profile only, never consequence.
-            if not self.allow_legacy or envelope.kind not in LEGACY_KINDS or envelope.consequence:
+            if (
+                not self.allow_legacy
+                or envelope.kind not in LEGACY_KINDS
+                or self._presents_consequence(envelope, None)
+            ):
                 raise WagError("invalid_grant", "legacy JustTP acceptance is not allowed here")
             if not self.replay.consume("justtp-envelope", envelope.envelope_id, now + 3600, now):
                 raise WagError("invalid_grant", "envelope replay")
@@ -1222,7 +1242,7 @@ class JustTPReceiver:
         )
         if not ed25519_verify(session_public_key, message, _b64d(auth.proof.signature)):
             raise WagError("invalid_grant", "session proof verification failed")
-        if envelope.consequence:
+        if self._presents_consequence(envelope, auth):
             if not auth.permit_id or not auth.effect_digest:
                 raise WagError("invalid_grant", "consequence requires Execution Permit + effect digest")
             permit = self.permit_lookup(auth.permit_id) if self.permit_lookup else None
@@ -1234,7 +1254,29 @@ class JustTPReceiver:
                 permit.mandate_id != _claim(claims, "mandate_id")
                 or permit.workload_id != claims.get("sub")
                 or permit.resource != self.resource
-                or not hmac.compare_digest(permit.effect_digest, auth.effect_digest)
+            ):
+                raise WagError("invalid_grant", "Execution Permit binding mismatch")
+            # The binding digest is computed here, from the operative
+            # effect terms the envelope actually presents, as in VALO
+            # composed verification (the permit's action_digest is
+            # recomputed from the presented action, and the signed
+            # request is bound by its request_digest).  The permit
+            # record and the frame's asserted digest must both match
+            # the computed value: an asserted digest is verified
+            # against the presented terms, never trusted as the
+            # binding itself.  A consequence envelope that presents no
+            # operative terms cannot be grounded and is denied, never
+            # kept as a best effort.
+            presented_terms = envelope.payload.get("effect")
+            if not isinstance(presented_terms, Mapping):
+                raise WagError(
+                    "invalid_grant",
+                    "consequence envelope presents no operative effect terms",
+                )
+            presented_digest = _digest(presented_terms)
+            if (
+                not hmac.compare_digest(permit.effect_digest, presented_digest)
+                or not hmac.compare_digest(auth.effect_digest, presented_digest)
             ):
                 raise WagError("invalid_grant", "Execution Permit binding mismatch")
             if permit.single_use and not self.replay.consume(

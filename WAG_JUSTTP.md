@@ -51,7 +51,10 @@ Direct (no Agentgateway):
    returns a resource-bound access token. No refresh token is issued.
 6. JustTP carries the unchanged legacy envelope plus a separate auth frame:
    access token, host-signed session proof, and, for consequence envelopes,
-   Execution Permit id plus exact effect digest.
+   Execution Permit id plus asserted effect digest. The envelope payload
+   presents the operative effect terms; the receiver recomputes the effect
+   digest from the presented terms and requires the permit record and the
+   asserted digest to match the computed value.
 7. The receiver checks principal/workload/session binding, proof, sequence,
    envelope replay, revocation, and permit binding/single-use, then returns a
    signed receipt.
@@ -94,6 +97,17 @@ SHOULD be short-lived. This profile closes those gaps:
 - consequence envelopes additionally require a valid, unrevoked, single-use
   Execution Permit bound to mandate, workload, resource and exact effect
   digest. A WAG or access token alone never authorizes a consequence.
+  Permit gate engagement is derived from the presented material (effect
+  kind, operative effect terms in the payload, CNP binding, or permit
+  material in the auth frame), never from the sender declared consequence
+  flag alone, and the binding digest is recomputed by the receiver from
+  the presented terms, following the VALO composed verification pattern
+  (action_digest recomputed from the presented action; an asserted digest
+  is verified, never trusted). A consequence envelope that presents no
+  operative effect terms is denied. Repaired 2026-12-21 after the omission
+  mutation battery found the two earlier pass-throughs (asserted-digest
+  comparison, flag-gated engagement); see
+  tests/test_omission_mutation_battery.py.
 
 ## Backward compatibility
 
@@ -125,7 +139,7 @@ require the WAG profile plus an Execution Permit.
 
 ## Verification
 
-`python3 -m unittest discover -s tests -v` — 69 tests (21 native tests skip
+`python3 -m unittest discover -s tests -v` — 150 tests (21 native tests skip
 until their Rust binaries are built) covering RFC 8032
 vectors, RFC 7523 exchange, mandatory replay, restart-surviving replay state,
 scope/resource escalation, audience/tenant/tamper rejection, nickname,
