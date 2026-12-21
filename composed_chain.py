@@ -229,7 +229,7 @@ class ComposedChain:
         env = JustTPEnvelope(
             envelope_id=envelope_id, principal_id=self.mandate.principal_id,
             kind="effect", source=self.mandate.workload_id,
-            target="justtp-main", payload={"state": "effect"},
+            target="justtp-main", payload={"state": "effect", "effect": effect or self.effect},
             consequence=True, cnp_binding="cnp://permit-1",
         )
         key = session_key or self.session_key

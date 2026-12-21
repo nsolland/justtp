@@ -268,7 +268,7 @@ class WagJustTPTests(unittest.TestCase):
             self.f.receiver.accept(env2, self.f.auth(env2, sequence=0, token=token), session_public_key=self.f.session_key.public_key, now=NOW)
 
     def test_consequence_requires_exact_permit_and_single_use(self):
-        env = self.f.envelope(kind="effect", consequence=True, cnp_binding="cnp://permit-1")
+        env = self.f.envelope(kind="effect", consequence=True, cnp_binding="cnp://permit-1", payload={"effect": self.f.effect})
         with self.assertRaises(WagError):
             self.f.receiver.accept(env, self.f.auth(env), session_public_key=self.f.session_key.public_key, now=NOW)
         token = self.f.access()["access_token"]
@@ -279,7 +279,7 @@ class WagJustTPTests(unittest.TestCase):
             now=NOW,
         )
         self.assertEqual(receipt["permit_id"], "permit-1")
-        env2 = self.f.envelope(envelope_id="env-2", kind="effect", consequence=True, cnp_binding="cnp://permit-1")
+        env2 = self.f.envelope(envelope_id="env-2", kind="effect", consequence=True, cnp_binding="cnp://permit-1", payload={"effect": self.f.effect})
         with self.assertRaises(WagError):
             self.f.receiver.accept(
                 env2,
@@ -289,7 +289,7 @@ class WagJustTPTests(unittest.TestCase):
             )
 
     def test_changed_effect_rejected(self):
-        env = self.f.envelope(kind="effect", consequence=True, cnp_binding="cnp://permit-1")
+        env = self.f.envelope(kind="effect", consequence=True, cnp_binding="cnp://permit-1", payload={"effect": self.f.effect})
         changed = dict(self.f.effect, amount=10000)
         with self.assertRaises(WagError):
             self.f.receiver.accept(
